@@ -4,7 +4,8 @@ import os
 import sys
 import csv
 import io
-from ftplib import FTP
+import ssl
+from ftplib import FTP, FTP_TLS
 from datetime import datetime
 import pytz
 import traceback
@@ -51,6 +52,29 @@ class NoFileOnFTPServer(Exception):
     """
     This error is raised if there is currently on file on the FTP server to be loaded.
     """
+
+
+class ReuseSessionFTP_TLS(FTP_TLS):
+    """
+    FTP_TLS, das fuer die Datenverbindung die TLS-Session der Steuerverbindung wiederverwendet.
+
+    Viele FTPS-Server (z.B. ProFTPD in der Standardkonfiguration) lehnen Datenverbindungen
+    ohne Session-Reuse ab. ftplib macht das von sich aus nicht.
+    """
+    def ntransfercmd(self, cmd, rest=None):
+        conn, size = FTP.ntransfercmd(self, cmd, rest)
+        if self._prot_p:
+            conn = self.context.wrap_socket(conn, server_hostname=self.host, session=self.sock.session)
+        return conn, size
+
+
+def describe_tls(sock):
+    cert = sock.getpeercert()
+    subject = dict(item[0] for item in cert.get('subject', ()))
+    issuer = dict(item[0] for item in cert.get('issuer', ()))
+    return (f"{sock.version()}, Zertifikat CN={subject.get('commonName')}, "
+            f"Aussteller={issuer.get('organizationName') or issuer.get('commonName')}, "
+            f"gueltig bis {cert.get('notAfter')}")
 
 
 def safefloat(s):
@@ -136,9 +160,11 @@ def convert_csv_delim(output_path, input_path, input_delim=';', input_encoding='
 
 
 try:
-    # login on FTP
-    ftp = FTP(host, timeout=50)
-    ftp.login(user, pw)
+    # login on FTP with explicit TLS (FTPS): AUTH TLS on port 21, server certificate is verified
+    ftp = ReuseSessionFTP_TLS(host, timeout=50, context=ssl.create_default_context())
+    ftp.login(user, pw)  # sends AUTH TLS before USER/PASS
+    ftp.prot_p()  # encrypt the data connections (MLSD, RETR) as well
+    print(f"FTPS: {describe_tls(ftp.sock)}")
 
     for station in stations:
         # change to directory
