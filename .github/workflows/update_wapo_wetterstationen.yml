@@ -33,6 +33,8 @@ jobs:
         WAPO_FTP_HOST: ${{ secrets.wapo_ftp_host }}
         WAPO_FTP_USER: ${{ secrets.wapo_ftp_user }}
         WAPO_FTP_PASSWORD: ${{ secrets.wapo_ftp_password }}
+        # Hostinger zeigt auf FTP ein Zertifikat für *.hstgr.io, nicht für den FTP-Host
+        WAPO_FTP_TLS_HOSTNAME: hstgr.io
       run: automation/wapo_wetterstationen/run.sh
         
         
