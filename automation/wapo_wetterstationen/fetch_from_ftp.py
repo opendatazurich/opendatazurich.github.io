@@ -26,6 +26,10 @@ host = os.getenv('WAPO_FTP_HOST')
 user = os.getenv('WAPO_FTP_USER')
 pw = os.getenv('WAPO_FTP_PASSWORD')
 
+# Name, auf den das TLS-Zertifikat des FTP-Servers lauten muss (optional, Standard: der Host).
+# Hostinger zeigt auf FTP ein Zertifikat für *.hstgr.io statt für die eigene Domain.
+tls_hostname = os.getenv('WAPO_FTP_TLS_HOSTNAME') or host
+
 # Definition der max. Zeilen im CSV bis die Datei gelöscht wird
 # Lesebeispiel: 3h * 6 Zeilen = 18 Zeilen, wenn die CSV Datei mehr als 18 Zeilen hat, wird diese gelöscht
 # Das soll verhindern, dass die Datei unendlich anwächst aber trotzdem keine Datenlücke entsteht (3h Puffer)
@@ -54,17 +58,29 @@ class NoFileOnFTPServer(Exception):
     """
 
 
-class ReuseSessionFTP_TLS(FTP_TLS):
+class SecureFTP(FTP_TLS):
     """
-    FTP_TLS, das fuer die Datenverbindung die TLS-Session der Steuerverbindung wiederverwendet.
+    FTP_TLS (explizites FTPS) mit zwei Anpassungen:
 
-    Viele FTPS-Server (z.B. ProFTPD in der Standardkonfiguration) lehnen Datenverbindungen
-    ohne Session-Reuse ab. ftplib macht das von sich aus nicht.
+    - tls_hostname: Name, gegen den das Server-Zertifikat geprüft wird (Standard: der Host).
+      Verbunden wird weiterhin mit dem Host; nur die Zertifikatsprüfung verwendet diesen Namen.
+    - Die Datenverbindungen verwenden die TLS-Session der Steuerverbindung wieder.
+      Viele FTPS-Server (z.B. ProFTPD in der Standardkonfiguration) verlangen das, ftplib macht es nicht.
     """
+    def __init__(self, host, tls_hostname=None, **kwargs):
+        self.tls_hostname = tls_hostname or host
+        super().__init__(host, **kwargs)
+
+    def auth(self):
+        resp = self.voidcmd('AUTH TLS')
+        self.sock = self.context.wrap_socket(self.sock, server_hostname=self.tls_hostname)
+        self.file = self.sock.makefile(mode='r', encoding=self.encoding)
+        return resp
+
     def ntransfercmd(self, cmd, rest=None):
         conn, size = FTP.ntransfercmd(self, cmd, rest)
         if self._prot_p:
-            conn = self.context.wrap_socket(conn, server_hostname=self.host, session=self.sock.session)
+            conn = self.context.wrap_socket(conn, server_hostname=self.tls_hostname, session=self.sock.session)
         return conn, size
 
 
@@ -161,10 +177,10 @@ def convert_csv_delim(output_path, input_path, input_delim=';', input_encoding='
 
 try:
     # login on FTP with explicit TLS (FTPS): AUTH TLS on port 21, server certificate is verified
-    ftp = ReuseSessionFTP_TLS(host, timeout=50, context=ssl.create_default_context())
+    ftp = SecureFTP(host, tls_hostname=tls_hostname, timeout=50, context=ssl.create_default_context())
     ftp.login(user, pw)  # sends AUTH TLS before USER/PASS
     ftp.prot_p()  # encrypt the data connections (MLSD, RETR) as well
-    print(f"FTPS: {describe_tls(ftp.sock)}")
+    print(f"FTPS: geprueft gegen '{ftp.tls_hostname}', {describe_tls(ftp.sock)}")
 
     for station in stations:
         # change to directory
