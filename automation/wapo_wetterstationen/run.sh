@@ -44,14 +44,19 @@ python $DIR/merge_data.py -d $DIR/tiefenbrunnen.sqlite -f $DIR/messwerte_tiefenb
 rm $DIR/messwerte_mythenquai_today.csv
 rm $DIR/messwerte_tiefenbrunnen_today.csv
 
-# 6. Export the database as csv
+# 6. Calculate wind force (Beaufort) from wind speed, Tecson delivers m/s instead of Beaufort
+echo "Calculate wind force (Beaufort)..."
+sqlite3 -bail $DIR/mythenquai.sqlite < $DIR/beaufort.sql
+sqlite3 -bail $DIR/tiefenbrunnen.sqlite < $DIR/beaufort.sql
+
+# 7. Export the database as csv
 echo "Export database to CSV..."
 sqlite3 -header -csv $DIR/mythenquai.sqlite "select * from data order by timestamp_utc asc;" > $DIR/messwerte_mythenquai_seit2007-heute.csv
 sqlite3 -header -csv $DIR/tiefenbrunnen.sqlite "select * from data order by timestamp_utc asc;" > $DIR/messwerte_tiefenbrunnen_seit2007-heute.csv
 sed -i 's/""//g' $DIR/messwerte_mythenquai_seit2007-heute.csv
 sed -i 's/""//g' $DIR/messwerte_tiefenbrunnen_seit2007-heute.csv
 
-# 7. Export the database as parquet
+# 8. Export the database as parquet
 echo "Export database to parquet..."
 python $DIR/export_sqlite_to_parquet.py -d $DIR/mythenquai.sqlite -f $DIR/messwerte_mythenquai_seit2007-heute.parquet
 python $DIR/export_sqlite_to_parquet.py -d $DIR/tiefenbrunnen.sqlite -f $DIR/messwerte_tiefenbrunnen_seit2007-heute.parquet
